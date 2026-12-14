@@ -140,7 +140,7 @@ const Dashboard = (() => {
       const rightMain = s.isVolunteer ? `${s.volunteerHours} hrs` : `${s.percentage}%`;
       const rightSub = s.isVolunteer ? `${s.volunteerHours} hours \u00B7 ${s.percentage}%` : `${s.presentCount}/${s.totalDays} sessions`;
       return `
-        <div class="lookup-item" onclick="Dashboard.openPersonalDashboard('${AppUI.escapeHtml(s.levelId)}', '${AppUI.escapeHtml(s.studentName)}')">
+        <div class="lookup-item" data-level="${AppUI.escapeHtml(s.levelId)}" data-student="${AppUI.escapeHtml(s.studentName)}" onclick="Dashboard.openPersonalDashboard(this.dataset.level, this.dataset.student)">
           <div class="lookup-item-left">
             <span class="lookup-item-name">${AppUI.escapeHtml(s.studentName)}</span>
             <span class="lookup-item-class">${AppUI.escapeHtml(s.levelLabel)}</span>
@@ -589,7 +589,7 @@ const Dashboard = (() => {
         ? `${AppUI.escapeHtml(s.levelLabel)} \u00B7 ${s.volunteerHours} hrs (${s.presentCount}/${s.totalDays} weeks)`
         : `${AppUI.escapeHtml(s.levelLabel)} \u00B7 ${s.totalDays} sessions`;
       return `
-        <div class="dash-ledger-row" onclick="Dashboard.openPersonalDashboard('${AppUI.escapeHtml(s.levelId)}', '${AppUI.escapeHtml(s.studentName)}')">
+        <div class="dash-ledger-row" data-level="${AppUI.escapeHtml(s.levelId)}" data-student="${AppUI.escapeHtml(s.studentName)}" onclick="Dashboard.openPersonalDashboard(this.dataset.level, this.dataset.student)">
           <div class="dash-ledger-name">
             <span class="dash-ledger-student">${AppUI.escapeHtml(s.studentName)}</span>
             <span class="dash-ledger-sub">${subText}</span>

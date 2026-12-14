@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="copper" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#f48b37"/>
+      <stop offset="1" stop-color="#aa400e"/>
+    </linearGradient>
+    <path id="petal" fill-rule="evenodd" d="M49 94C19 95 3 76 3 46C31 46 48 63 49 94ZM40 85C35 68 27 60 12 56C15 72 24 82 40 85Z"/>
+  </defs>
+  <g fill="url(#copper)">
+    <path d="M50 4C38 13 31 25 30 40L38 46Q39 28 50 16Q61 28 62 46L70 40C69 25 62 13 50 4Z"/>
+    <path d="M50 29Q33 49 50 69Q67 49 50 29Z"/>
+    <path d="M10 43Q8 28 14 21Q24 23 31 29L28 37L19 32L18 44ZM90 43Q92 28 86 21Q76 23 69 29L72 37L81 32L82 44Z"/>
+    <use href="#petal"/>
+    <use href="#petal" transform="translate(100 0) scale(-1 1)"/>
+  </g>
+</svg>

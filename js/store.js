@@ -83,15 +83,10 @@ const Store = (() => {
 
   function formatWeekRange(sundayStr) {
     const { start, end } = getWeekRange(sundayStr);
-    const s = new Date(start + 'T00:00:00');
-    const e = new Date(end + 'T00:00:00');
-    const sameMonth = s.getMonth() === e.getMonth() && s.getFullYear() === e.getFullYear();
-    const sFmt = s.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-    const eFmt = e.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    if (sameMonth) {
-      return s.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' \u2013 ' + e.toLocaleDateString('en-US', { day: 'numeric', year: 'numeric' }) + ' \u00B7 Sunday week';
-    }
-    return sFmt + ' \u2013 ' + eFmt + ' \u00B7 Sunday week';
+    const from = new Date(start + 'T00:00:00');
+    const to = new Date(end + 'T00:00:00');
+    const formatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return formatter.formatRange?.(from, to) || `${formatter.format(from)} – ${formatter.format(to)}`;
   }
 
   function addWeeks(dateStr, weeksDelta) {
@@ -169,13 +164,6 @@ const Store = (() => {
     const filtered = current.filter(s => s !== name);
     if (filtered.length === current.length) return false;
     setStudentsForLevel(levelId, filtered);
-
-    // ponytail: clean up orphaned attendance logs for deleted student
-    const logs = getLogs();
-    const cleaned = logs.filter(l => !(l.level === levelId && l.student === name));
-    if (cleaned.length !== logs.length) {
-      saveLogs(cleaned);
-    }
     return true;
   }
 
@@ -259,8 +247,8 @@ const Store = (() => {
     // Sort matching logs chronologically so later ones overwrite earlier ones
     matchingLogs.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
-    const result = {};
-    const hoursResult = {};
+    const result = Object.create(null);
+    const hoursResult = Object.create(null);
 
     // First default all students to 'Absent' (No) / 0 hrs as per requirement 7
     students.forEach(student => {
@@ -272,7 +260,7 @@ const Store = (() => {
 
     // Apply latest matching logs
     matchingLogs.forEach(log => {
-      if (result.hasOwnProperty(log.student) || students.includes(log.student)) {
+      if (Object.hasOwn(result, log.student)) {
         result[log.student] = log.status || (log.hours > 0 ? 'Present' : 'Absent');
         if (isVol) {
           let h = typeof log.hours === 'number' ? log.hours : (log.status === 'Present' ? 1 : 0);
@@ -302,11 +290,15 @@ const Store = (() => {
 
     // Map: studentKey (level + '::' + student) -> Map(date -> { status, hours, timestamp })
     const studentDateMap = new Map();
+    const recordedStudents = new Map();
 
     logs.forEach(log => {
       const logDate = getSundayString(formatDate(log.date));
       if (selectedLevel !== 'ALL' && log.level !== selectedLevel) return;
       if (normalizedFilter && logDate !== normalizedFilter) return;
+
+      if (!recordedStudents.has(log.level)) recordedStudents.set(log.level, new Set());
+      recordedStudents.get(log.level).add(log.student);
 
       const key = `${log.level}::${log.student}`;
       if (!studentDateMap.has(key)) {
@@ -342,7 +334,7 @@ const Store = (() => {
     const targetLevels = selectedLevel === 'ALL' ? LEVELS.map(l => l.id) : [selectedLevel];
 
     targetLevels.forEach(levelId => {
-      const students = studentsMap[levelId] || [];
+      const students = new Set([...(studentsMap[levelId] || []), ...(recordedStudents.get(levelId) || [])]);
       const isVolunteerLevel = levelId === 'Volunteers';
       students.forEach(studentName => {
         const key = `${levelId}::${studentName}`;
@@ -434,64 +426,6 @@ const Store = (() => {
     localStorage.setItem(STORAGE_KEYS.TEACHER, name);
   }
 
-  // Seed sample past dates to give immediate dashboard insights if empty
-  function seedSampleHistoryIfEmpty() {
-    const existing = getLogs();
-    if (existing.length === 0) {
-      const sampleLogs = [];
-      const pastDates = [];
-      const now = new Date();
-
-      for (let i = 1; i <= 6; i++) {
-        const d = new Date(now);
-        d.setDate(d.getDate() - (i * 7)); // past 6 weeks
-        pastDates.push(getSundayString(formatDate(d)));
-      }
-
-      LEVELS.forEach(lvl => {
-        const students = DEFAULT_STUDENTS[lvl.id] || [];
-        const isVol = lvl.id === 'Volunteers';
-        pastDates.forEach(dStr => {
-          students.forEach(st => {
-            // 85% attendance seed
-            const isPresent = Math.random() > 0.15;
-            if (isVol) {
-              let hours = 0;
-              if (isPresent) {
-                // 70% 1hr, 25% 2hrs, 5% 3hrs to demo variable hours
-                const r = Math.random();
-                if (r < 0.7) hours = 1;
-                else if (r < 0.95) hours = 2;
-                else hours = 3;
-              }
-              sampleLogs.push({
-                date: dStr,
-                timestamp: new Date(dStr + 'T10:00:00Z').toISOString(),
-                teacher: 'Baladatta Teacher',
-                student: st,
-                status: hours > 0 ? 'Present' : 'Absent',
-                hours: hours,
-                level: lvl.id
-              });
-            } else {
-              sampleLogs.push({
-                date: dStr,
-                timestamp: new Date(dStr + 'T10:00:00Z').toISOString(),
-                teacher: 'Baladatta Teacher',
-                student: st,
-                status: isPresent ? 'Present' : 'Absent',
-                hours: isPresent ? 1 : 0,
-                level: lvl.id
-              });
-            }
-          });
-        });
-      });
-
-      saveLogs(sampleLogs);
-    }
-  }
-
   return {
     LEVELS,
     formatDate,
@@ -512,8 +446,7 @@ const Store = (() => {
     getAttendanceForDate,
     getDashboardStats,
     getTeacherName,
-    setTeacherName,
-    seedSampleHistoryIfEmpty
+    setTeacherName
   };
 })();
 

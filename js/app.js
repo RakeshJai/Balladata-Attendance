@@ -100,11 +100,12 @@ const App = (() => {
   let currentDate = Store.getSundayString(Store.getTodayString());
   let currentAttendance = {};
   let currentVolunteerHours = {}; // for Volunteers: student -> 0-8 hours
-  let currentScreen = 'auth'; // 'auth' | 'attendance' | 'success' | 'analytics'
+  let currentScreen = 'home';
   let isSubmitting = false;
+  let rosterLoad = 0;
+  let isLoadingRoster = false;
 
   async function init() {
-    Store.seedSampleHistoryIfEmpty();
     setupWeeklyPicker();
 
     StudentMgr.init(currentLevel, onStudentDataChanged);
@@ -113,11 +114,7 @@ const App = (() => {
       (resp) => {
         AppUI.showToast(`Google Sheets connected!`, 'success');
         updateAuthUI(true);
-        if (currentScreen === 'auth') {
-          navigateTo('attendance');
-        } else {
-          refreshCurrentScreen();
-        }
+        refreshCurrentScreen();
       },
       (err) => {
         updateAuthUI(false);
@@ -126,14 +123,8 @@ const App = (() => {
 
     setupEventListeners();
 
-    // Check if user is already signed in or has stored token
-    if ((SheetsAPI.isSignedIn || SheetsAPI.getIsSignedIn).call(SheetsAPI)) {
-      updateAuthUI(true);
-      navigateTo('attendance');
-    } else {
-      navigateTo('auth');
-    }
-
+    renderGallery();
+    navigateTo('home');
     registerServiceWorker();
   }
 
@@ -149,14 +140,53 @@ const App = (() => {
 
   function renderWeeklyPicker() {
     const displayText = document.getElementById('weeklyDisplayText');
-    const rangeSub = document.getElementById('weeklyRangeSub');
     const dateInput = document.getElementById('weeklyDatePicker');
-    if (displayText) displayText.textContent = Store.formatWeekDisplay(currentDate);
-    if (rangeSub) rangeSub.textContent = Store.formatWeekRange(currentDate);
+    if (displayText) displayText.textContent = Store.formatWeekRange(currentDate);
     if (dateInput) dateInput.value = currentDate;
   }
 
+  function setEditingRoster(editing) {
+    const button = document.getElementById('manageRoster');
+    button.setAttribute('aria-expanded', String(editing));
+    button.title = editing ? 'Done editing' : 'Edit roster';
+    button.setAttribute('aria-label', button.title);
+    document.getElementById('animatedTabContent').classList.toggle('editing', editing);
+  }
+
+  function showClassPicker(open) {
+    document.getElementById('classPicker').hidden = !open;
+    const toggle = document.getElementById('classToggle');
+    toggle.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const selected = document.querySelector('#animatedTabsBar .active');
+      selected?.focus({ preventScroll: true });
+      selected?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+  }
+
   function setupEventListeners() {
+    const toggle = document.getElementById('classToggle');
+    const picker = document.getElementById('classPicker');
+    toggle.addEventListener('click', () => showClassPicker(picker.hidden));
+    picker.addEventListener('click', event => {
+      if (event.target.closest('.animated-tab-btn')) {
+        showClassPicker(false);
+        toggle.focus({ preventScroll: true });
+      }
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !picker.hidden) {
+        showClassPicker(false);
+        toggle.focus({ preventScroll: true });
+      }
+    });
+    document.addEventListener('click', event => {
+      if (!picker.hidden && !event.target.closest('#classPicker, #classToggle')) showClassPicker(false);
+    });
+
+    const manage = document.getElementById('manageRoster');
+    manage.addEventListener('click', () => setEditingRoster(manage.getAttribute('aria-expanded') !== 'true'));
+
     // Weekly Picker (Sunday-based)
     const weeklyDateInput = document.getElementById('weeklyDatePicker');
     if (weeklyDateInput) {
@@ -177,6 +207,14 @@ const App = (() => {
     const nextWeekBtn = document.getElementById('nextWeekBtn');
     if (prevWeekBtn) prevWeekBtn.addEventListener('click', () => stepWeek(-1));
     if (nextWeekBtn) nextWeekBtn.addEventListener('click', () => stepWeek(1));
+
+    document.getElementById('prevClassBtn').addEventListener('click', () => stepClass(-1));
+    document.getElementById('nextClassBtn').addEventListener('click', () => stepClass(1));
+    document.getElementById('animatedTabsBar').addEventListener('keydown', event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      stepClass(event.key === 'ArrowRight' ? 1 : -1);
+    });
 
     // Submit Attendance Button
     const submitBtn = document.getElementById('submitAttendanceBtn');
@@ -206,11 +244,6 @@ const App = (() => {
       googleLoginBtn.addEventListener('click', () => SheetsAPI.signIn());
     }
 
-    const authGateGoogleBtn = document.getElementById('authGateGoogleBtn');
-    if (authGateGoogleBtn) {
-      authGateGoogleBtn.addEventListener('click', () => SheetsAPI.signIn());
-    }
-
     // Modal Events
     const modalConfirmBtn = document.getElementById('modalConfirmBtn');
     const modalCancelBtn = document.getElementById('modalCancelBtn');
@@ -228,16 +261,20 @@ const App = (() => {
    * Multi-Screen Navigator
    */
   function navigateTo(screenName, params = {}) {
+    const returningHome = screenName === 'home' && currentScreen !== 'home';
+    showClassPicker(false);
     currentScreen = screenName;
+    document.getElementById('calendarRow').hidden = !['home', 'attendance'].includes(screenName);
+    document.getElementById('galleryTitle').hidden = screenName !== 'home';
+    document.getElementById('backClasses').hidden = screenName !== 'attendance';
 
     const screens = {
-      auth: document.getElementById('screenAuth'),
+      home: document.getElementById('screenHome'),
       attendance: document.getElementById('screenAttendance'),
       success: document.getElementById('screenSuccess'),
       analytics: document.getElementById('screenAnalytics')
     };
 
-    const stickyBar = document.getElementById('stickyActionBar');
     const mainWrapper = document.querySelector('.main-wrapper');
 
     // Hide all screens
@@ -254,20 +291,22 @@ const App = (() => {
       }
     }
 
-    // Toggle sticky action bar (only visible during attendance taking)
-    if (stickyBar) {
-      stickyBar.style.display = screenName === 'attendance' ? 'block' : 'none';
-    }
-
     // Activate requested screen
     const target = screens[screenName];
     if (target) {
       target.classList.add('active');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (returningHome) {
+        const card = document.querySelector('[data-class="' + currentLevel + '"]');
+        card.focus({ preventScroll: true });
+        card.scrollIntoView({ block: 'nearest' });
+      } else {
+        window.scrollTo(0, 0);
+      }
     }
 
     // Screen specific initializers
     if (screenName === 'attendance') {
+      setEditingRoster(false);
       if (params.level) {
         currentLevel = params.level;
         StudentMgr.setLevel(currentLevel);
@@ -276,6 +315,31 @@ const App = (() => {
       loadCurrentAttendance();
     } else if (screenName === 'analytics') {
       Dashboard.init();
+    }
+  }
+
+  function flowerPath(level) {
+    return 'assets/flowers/' + level + '.jpg';
+  }
+
+  function renderGallery() {
+    const gallery = document.getElementById('classGallery');
+    for (const { id } of Store.LEVELS) {
+      const card = document.createElement('button');
+      card.className = 'flower-card';
+      card.dataset.class = id;
+      const label = id === 'Volunteers' ? id : id.replace('Level', 'Nilai ');
+      card.innerHTML = `
+        <span class="flower-frame">
+          <img src="${flowerPath(id)}" alt="">
+        </span>
+        <span class="flower-caption">${label}</span>
+      `;
+      card.addEventListener('click', () => {
+        navigateTo('attendance', { level: id });
+        document.getElementById('backClasses').focus({ preventScroll: true });
+      });
+      gallery.append(card);
     }
   }
 
@@ -307,6 +371,7 @@ const App = (() => {
    */
   function renderNilaiTabs() {
     const tabsBar = document.getElementById('animatedTabsBar');
+    const activeIndex = Store.LEVELS.findIndex(level => level.id === currentLevel);
     const teacherGreetingEl = document.getElementById('hubTeacherGreeting');
 
     if (teacherGreetingEl) {
@@ -316,22 +381,44 @@ const App = (() => {
 
     if (!tabsBar) return;
 
+    const retainFocus = tabsBar.contains(document.activeElement);
     const html = Store.LEVELS.map(lvl => {
       const label = lvl.id === 'Volunteers' ? 'Volunteers' : `Nilai ${lvl.id.replace('Level', '')}`;
       const isActive = lvl.id === currentLevel;
       const { hasExistingRecord } = Store.getAttendanceForDate(lvl.id, currentDate);
 
       return `
-        <button class="animated-tab-btn ${isActive ? 'active' : ''} ${hasExistingRecord ? 'recorded' : ''}" 
+        <button class="animated-tab-btn ${isActive ? 'active' : ''} ${hasExistingRecord ? 'recorded' : ''}"
                 onclick="App.selectNilaiTab('${lvl.id}')"
-                title="${label}">
-          <span class="animated-tab-dot"></span>
+                aria-pressed="${isActive}"
+                ${hasExistingRecord ? `aria-label="${label}, attendance recorded"` : ''}>
           <span>${label}</span>
         </button>
       `;
     }).join('');
 
     tabsBar.innerHTML = html;
+    const previous = document.getElementById('prevClassBtn');
+    const next = document.getElementById('nextClassBtn');
+    const atStart = activeIndex <= 0;
+    const atEnd = activeIndex >= Store.LEVELS.length - 1;
+    const focusAtEdge = (atStart && document.activeElement === previous) || (atEnd && document.activeElement === next);
+    previous.disabled = atStart;
+    next.disabled = atEnd;
+
+    const activeButton = tabsBar.querySelector('.active');
+    if (!activeButton) return;
+    if (retainFocus || focusAtEdge) activeButton.focus({ preventScroll: true });
+    const track = tabsBar.getBoundingClientRect();
+    const selected = activeButton.getBoundingClientRect();
+    if (selected.left < track.left) tabsBar.scrollLeft += selected.left - track.left;
+    if (selected.right > track.right) tabsBar.scrollLeft += selected.right - track.right;
+  }
+
+  function stepClass(direction) {
+    const index = Store.LEVELS.findIndex(level => level.id === currentLevel);
+    const level = Store.LEVELS[index + direction];
+    if (level) selectNilaiTab(level.id);
   }
 
   /**
@@ -340,52 +427,51 @@ const App = (() => {
   function selectNilaiTab(levelId) {
     if (currentLevel === levelId) return;
 
+    setEditingRoster(false);
     currentLevel = levelId;
     StudentMgr.setLevel(currentLevel);
 
     // Re-render tabs to update active state
     renderNilaiTabs();
 
-    // Trigger tab content entrance animation
-    const tabContent = document.getElementById('animatedTabContent');
-    if (tabContent) {
-      tabContent.classList.remove('animated-tab-content');
-      void tabContent.offsetWidth; // Trigger reflow
-      tabContent.classList.add('animated-tab-content');
-    }
-
     loadCurrentAttendance();
   }
 
-  async function loadCurrentAttendance() {
+  async function loadCurrentAttendance({ fetchRoster = true } = {}) {
+    const load = ++rosterLoad;
+    const level = currentLevel;
     const studentContainer = document.getElementById('studentListContainer');
     const rosterTitle = document.getElementById('rosterClassNameTitle');
-
-    const classLabel = currentLevel === 'Volunteers' ? 'Volunteers' : `Nilai ${currentLevel.replace('Level', '')}`;
-    const students = Store.getStudentsForLevel(currentLevel);
-    if (rosterTitle) {
-      const weekLabel = Store.formatWeekDisplay(currentDate);
-      rosterTitle.textContent = `${classLabel} (${students.length}) · ${weekLabel}`;
-    }
-
+    const rosterCount = document.getElementById('rosterClassCount');
     if (!studentContainer) return;
 
-    const fetchedStudents = await SheetsAPI.fetchStudentsFromSheet(currentLevel);
-    const { attendanceMap, hoursMap, hasExistingRecord } = Store.getAttendanceForDate(currentLevel, currentDate);
-    currentAttendance = attendanceMap;
-    if (currentLevel === 'Volunteers') {
-      currentVolunteerHours = hoursMap || {};
-      // Ensure all students have entry
-      fetchedStudents.forEach(s => {
-        if (currentVolunteerHours[s] === undefined) currentVolunteerHours[s] = currentAttendance[s] === 'Present' ? 1 : 0;
-        if (currentAttendance[s] === undefined) currentAttendance[s] = currentVolunteerHours[s] > 0 ? 'Present' : 'Absent';
-      });
-    } else {
-      currentVolunteerHours = {};
-    }
+    const submitBtn = document.getElementById('submitAttendanceBtn');
+    const classLabel = level === 'Volunteers' ? 'Volunteers' : `Nilai ${level.replace('Level', '')}`;
+    isLoadingRoster = true;
+    if (submitBtn) submitBtn.disabled = true;
+    studentContainer.scrollTop = 0;
+    studentContainer.replaceChildren();
+    document.getElementById('classPortrait').src = flowerPath(level);
+    rosterTitle.textContent = classLabel;
+    rosterCount.textContent = 'Loading roster…';
 
-    renderStudentList(fetchedStudents, hasExistingRecord);
+    const { students, readFailed } = fetchRoster
+      ? await SheetsAPI.fetchStudentsFromSheet(level, () => load === rosterLoad)
+      : { students: Store.getStudentsForLevel(level), readFailed: false };
+    if (load !== rosterLoad) return;
+
+    const memberLabel = level === 'Volunteers' ? 'volunteer' : 'student';
+    const count = `${students.length} ${memberLabel}${students.length === 1 ? '' : 's'}`;
+    rosterCount.textContent = readFailed ? `${count} · Using the local roster because Sheets could not load this class` : count;
+
+    const { attendanceMap, hoursMap, hasExistingRecord } = Store.getAttendanceForDate(level, currentDate);
+    currentAttendance = attendanceMap;
+    currentVolunteerHours = level === 'Volunteers' ? hoursMap : {};
+
+    renderStudentList(students, hasExistingRecord);
     updateStatsPills();
+    isLoadingRoster = false;
+    if (submitBtn) submitBtn.disabled = isSubmitting;
   }
 
   function renderStudentList(students, hasExistingRecord) {
@@ -403,7 +489,6 @@ const App = (() => {
     const isVolView = currentLevel === 'Volunteers';
     let html = '';
     students.forEach((student, index) => {
-      const rollNumber = String(index + 1).padStart(2, '0');
       const safeName = AppUI.escapeHtml(student);
       if (isVolView) {
         const hours = typeof currentVolunteerHours[student] === 'number' ? currentVolunteerHours[student] : (currentAttendance[student] === 'Present' ? 1 : 0);
@@ -412,26 +497,26 @@ const App = (() => {
         const minusDisabled = hours <= 0 ? 'disabled' : '';
         const plusDisabled = hours >= 8 ? 'disabled' : '';
         html += `
-        <div class="${cardClass}" id="student-card-${index}" onclick="App.adjustVolunteerHours('${safeName}', ${index}, 1)">
+        <div class="${cardClass}" id="student-card-${index}" data-student="${safeName}" onclick="App.adjustVolunteerHours(this.dataset.student, ${index}, 1)">
           <div class="tile-content">
-            <span class="tile-roll">${rollNumber}</span>
+            <span class="student-initials" aria-hidden="true">${AppUI.escapeHtml(AppUI.getInitials(student))}</span>
             <span class="tile-name">${safeName}</span>
           </div>
 
           <div class="tile-right" onclick="event.stopPropagation()">
             <div class="tile-crud">
-              <button class="btn-icon-subtle" title="Edit Student" onclick="StudentMgr.promptEditStudent('${safeName}')">
+              <button class="btn-icon-subtle" title="Edit Student" onclick="StudentMgr.promptEditStudent(this.closest('.student-tile').dataset.student)">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </button>
-              <button class="btn-icon-subtle delete" title="Delete Student" onclick="StudentMgr.promptDeleteStudent('${safeName}')">
+              <button class="btn-icon-subtle delete" title="Delete Student" onclick="StudentMgr.promptDeleteStudent(this.closest('.student-tile').dataset.student)">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
               </button>
             </div>
 
             <div class="vol-hours-stepper" id="vol-stepper-${index}">
-              <button class="vol-hours-btn minus" ${minusDisabled} onclick="App.adjustVolunteerHours('${safeName}', ${index}, -1)" title="Remove 1 hour">−</button>
+              <button class="vol-hours-btn minus" ${minusDisabled} onclick="App.adjustVolunteerHours(this.closest('.student-tile').dataset.student, ${index}, -1)" title="Remove 1 hour">−</button>
               <span class="vol-hours-display ${isPresent ? 'has-hours' : ''}" id="vol-hours-display-${index}">${hours} hr${hours !== 1 ? 's' : ''}</span>
-              <button class="vol-hours-btn plus" ${plusDisabled} onclick="App.adjustVolunteerHours('${safeName}', ${index}, 1)" title="Add 1 hour">+</button>
+              <button class="vol-hours-btn plus" ${plusDisabled} onclick="App.adjustVolunteerHours(this.closest('.student-tile').dataset.student, ${index}, 1)" title="Add 1 hour">+</button>
             </div>
           </div>
         </div>
@@ -441,24 +526,24 @@ const App = (() => {
         const isPresent = status === 'Present';
         const cardClass = isPresent ? 'student-tile is-present' : 'student-tile';
         html += `
-        <div class="${cardClass}" id="student-card-${index}" onclick="App.toggleAttendanceByIndex(${index})">
+        <div class="${cardClass}" id="student-card-${index}" data-student="${safeName}" onclick="App.toggleAttendance(this.dataset.student, ${index})">
           <div class="tile-content">
-            <span class="tile-roll">${rollNumber}</span>
+            <span class="student-initials" aria-hidden="true">${AppUI.escapeHtml(AppUI.getInitials(student))}</span>
             <span class="tile-name">${safeName}</span>
           </div>
 
           <div class="tile-right" onclick="event.stopPropagation()">
             <div class="tile-crud">
-              <button class="btn-icon-subtle" title="Edit Student" onclick="StudentMgr.promptEditStudent('${safeName}')">
+              <button class="btn-icon-subtle" title="Edit Student" onclick="StudentMgr.promptEditStudent(this.closest('.student-tile').dataset.student)">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </button>
-              <button class="btn-icon-subtle delete" title="Delete Student" onclick="StudentMgr.promptDeleteStudent('${safeName}')">
+              <button class="btn-icon-subtle delete" title="Delete Student" onclick="StudentMgr.promptDeleteStudent(this.closest('.student-tile').dataset.student)">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
               </button>
             </div>
 
-            <button class="tile-pill-btn" id="toggle-btn-${index}" onclick="App.toggleAttendance('${safeName}', ${index})">
-              ${isPresent ? '✓ Present' : 'Absent'}
+            <button class="tile-pill-btn" aria-label="Present, ${safeName}" aria-pressed="${isPresent}" id="toggle-btn-${index}" onclick="App.toggleAttendance(this.closest('.student-tile').dataset.student, ${index})">
+              ${status}
             </button>
           </div>
         </div>
@@ -500,7 +585,8 @@ const App = (() => {
       card.className = isPresent ? 'student-tile is-present' : 'student-tile';
     }
     if (btn) {
-      btn.innerHTML = isPresent ? '✓ Present' : 'Absent';
+      btn.setAttribute('aria-pressed', String(isPresent));
+      btn.textContent = next;
     }
 
     updateStatsPills();
@@ -589,7 +675,9 @@ const App = (() => {
   }
 
   async function submitCurrentAttendance() {
-    if (isSubmitting) return;
+    if (isSubmitting || isLoadingRoster) return;
+    const level = currentLevel;
+    const date = currentDate;
     const isVolSubmit = currentLevel === 'Volunteers';
     const students = isVolSubmit ? Object.keys(currentVolunteerHours) : Object.keys(currentAttendance);
     // Fallback to roster if map empty (e.g., fresh load)
@@ -612,6 +700,8 @@ const App = (() => {
     }
 
     isSubmitting = true;
+    const attendance = { ...currentAttendance };
+    const volunteerHours = isVolSubmit ? { ...currentVolunteerHours } : null;
     const submitBtn = document.getElementById('submitAttendanceBtn');
     const origHtml = submitBtn ? submitBtn.innerHTML : '';
 
@@ -622,23 +712,24 @@ const App = (() => {
 
     try {
       const teacher = Store.getTeacherName();
-      let result;
-      if (isVolSubmit) {
-        result = await SheetsAPI.submitAttendance(currentLevel, currentDate, currentAttendance, teacher, currentVolunteerHours);
-      } else {
-        result = await SheetsAPI.submitAttendance(currentLevel, currentDate, currentAttendance, teacher);
+      const result = await SheetsAPI.submitAttendance(level, date, attendance, teacher, volunteerHours);
+
+      if (currentScreen !== 'attendance' || currentLevel !== level || currentDate !== date) {
+        renderNilaiTabs();
+        AppUI.showToast('Attendance saved.', 'success');
+        return;
       }
 
       let presentCount, absentCount, totalCount, rate, totalHours;
       if (isVolSubmit) {
-        const hoursVals = Object.values(currentVolunteerHours);
+        const hoursVals = Object.values(volunteerHours);
         presentCount = hoursVals.filter(h => h > 0).length;
         absentCount = hoursVals.filter(h => h === 0).length;
         totalCount = hoursVals.length;
         totalHours = hoursVals.reduce((sum, h) => sum + (h || 0), 0);
         rate = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : 0;
       } else {
-        const statuses = Object.values(currentAttendance);
+        const statuses = Object.values(attendance);
         presentCount = statuses.filter(s => s === 'Present').length;
         absentCount = statuses.filter(s => s === 'Absent').length;
         totalCount = statuses.length;
@@ -647,7 +738,6 @@ const App = (() => {
 
       // Update Screen 3 elements
       const classLabel = currentLevel === 'Volunteers' ? 'Volunteers' : `Nilai ${currentLevel.replace('Level', '')}`;
-      const weekRangeText = Store.formatWeekRange(currentDate);
       const successClassDateText = document.getElementById('successClassDateText');
       const successPresentCount = document.getElementById('successPresentCount');
       const successAbsentCount = document.getElementById('successAbsentCount');
@@ -687,7 +777,7 @@ const App = (() => {
       isSubmitting = false;
       if (submitBtn) {
         submitBtn.innerHTML = origHtml;
-        submitBtn.disabled = false;
+        submitBtn.disabled = isLoadingRoster;
       }
     }
   }
@@ -695,7 +785,7 @@ const App = (() => {
   function onStudentDataChanged() {
     renderNilaiTabs();
     if (currentScreen === 'attendance') {
-      loadCurrentAttendance();
+      loadCurrentAttendance({ fetchRoster: false });
     } else if (currentScreen === 'analytics') {
       Dashboard.render();
     }
@@ -710,15 +800,10 @@ const App = (() => {
   function updateAuthUI(isSignedIn) {
     const googleLoginBtn = document.getElementById('googleLoginBtn');
     const btnText = document.getElementById('googleLoginBtnText');
-    if (googleLoginBtn) {
-      if (isSignedIn) {
-        googleLoginBtn.classList.add('connected');
-        if (btnText) btnText.textContent = 'Sheets Connected';
-      } else {
-        googleLoginBtn.classList.remove('connected');
-        if (btnText) btnText.textContent = 'Sign in with Google';
-      }
-    }
+    googleLoginBtn.classList.toggle('connected', isSignedIn);
+    googleLoginBtn.title = isSignedIn ? 'Google Sheets connected' : 'Sign in with Google';
+    googleLoginBtn.setAttribute('aria-label', googleLoginBtn.title);
+    btnText.textContent = isSignedIn ? 'Connected' : 'Sign in';
   }
 
   function updateOnlineBanner() {

@@ -148,11 +148,11 @@ const SheetsAPI = (() => {
 
   /**
    * Fetches students from Google Sheet tab for a level.
-   * If not connected or error, falls back to Store.
+   * If not connected or the read fails, uses the local roster.
    */
-  async function fetchStudentsFromSheet(levelId) {
+  async function fetchStudentsFromSheet(levelId, isCurrent = () => true) {
     if (!isSignedIn || !isGapiLoaded) {
-      return Store.getStudentsForLevel(levelId);
+      return { students: Store.getStudentsForLevel(levelId), readFailed: false };
     }
     try {
       const response = await gapi.client.sheets.spreadsheets.values.get({
@@ -160,14 +160,11 @@ const SheetsAPI = (() => {
         range: `${levelId}!A2:A`
       });
       const rows = response.result.values ? response.result.values.flat().filter(Boolean) : [];
-      if (rows.length > 0) {
-        Store.setStudentsForLevel(levelId, rows);
-        return rows;
-      }
-      return Store.getStudentsForLevel(levelId);
+      if (isCurrent()) Store.setStudentsForLevel(levelId, rows);
+      return { students: rows, readFailed: false };
     } catch (err) {
       console.warn(`[SheetsAPI] Error fetching students from Sheet (${levelId}):`, err);
-      return Store.getStudentsForLevel(levelId);
+      return { students: Store.getStudentsForLevel(levelId), readFailed: true };
     }
   }
 

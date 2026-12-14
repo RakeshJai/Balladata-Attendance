@@ -1,65 +1,55 @@
-const CACHE_NAME = 'baladatta-attendance-v37';
-const urlsToCache = [
-  './',
-  './index.html',
-  './manifest.json',
-  './Logo.png',
-  './css/styles.css',
-  './js/store.js',
-  './js/sheets-api.js',
-  './js/student-mgr.js',
-  './js/dashboard.js',
-  './js/app.js',
-  './assets/traditional/temple_gopuram_study.jpg',
-  './assets/traditional/meenakshi_pillar_study.jpg'
-];
+const CACHE_PREFIX = `baladatta-attendance:${self.registration.scope}:`;
+const CACHE_NAME = `${CACHE_PREFIX}v49`;
+const APP_PAGE = new URL('index.html', self.registration.scope).href;
+const APP_ASSETS = new Set([
+  'manifest.json',
+  'assets/lotus.svg',
+  'assets/kolam.svg',
+  'assets/icon-192.png',
+  'assets/icon-512.png',
+  'assets/traditional/temple_gopuram_study.jpg',
+  ...['Level0', 'Level1', 'Level2', 'Level3', 'Level4', 'Level5', 'Level6', 'Volunteers']
+    .map(level => 'assets/flowers/' + level + '.jpg'),
+  'css/styles.css?v=49',
+  'js/store.js?v=49',
+  'js/sheets-api.js?v=49',
+  'js/student-mgr.js?v=49',
+  'js/dashboard.js?v=49',
+  'js/app.js?v=49'
+].map(path => new URL(path, self.registration.scope).href));
 
 self.addEventListener('install', event => {
-  self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(urlsToCache))
+    caches.open(CACHE_NAME)
+      .then(cache => cache.addAll([APP_PAGE, ...APP_ASSETS]))
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(cacheNames => {
-      return Promise.all(
-        cacheNames.map(name => {
-          if (name !== CACHE_NAME) {
-            console.log('[SW] Deleting old cache:', name);
-            return caches.delete(name);
-          }
-        })
-      );
-    }).then(() => self.clients.claim())
+    caches.keys()
+      .then(names => Promise.all(names
+        .filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
+        .map(name => caches.delete(name))))
+      .then(() => self.clients.claim())
   );
 });
 
-// Network-First: Always fetch latest from server if online, fallback to cache if offline
 self.addEventListener('fetch', event => {
-  if (event.request.url.includes('googleapis.com') || event.request.url.includes('google.com')) {
-    return;
-  }
+  const { request } = event;
+  if (request.method !== 'GET') return;
 
-  event.respondWith(
-    fetch(event.request)
-      .then(networkResponse => {
-        if (networkResponse && networkResponse.status === 200) {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then(cache => {
-            cache.put(event.request, responseToCache);
-          });
-        }
-        return networkResponse;
-      })
-      .catch(() => {
-        return caches.match(event.request).then(cached => {
-          if (cached) return cached;
-          if (event.request.destination === 'document') {
-            return caches.match('./index.html');
-          }
-        });
-      })
-  );
+  const { origin, pathname } = new URL(request.url);
+  if (origin !== self.location.origin) return;
+
+  if (request.mode === 'navigate' &&
+      (pathname === new URL(self.registration.scope).pathname || pathname === new URL(APP_PAGE).pathname)) {
+    event.respondWith(fetch(request).catch(async () =>
+      (await caches.match(APP_PAGE, { cacheName: CACHE_NAME })) || Response.error()
+    ));
+  } else if (APP_ASSETS.has(request.url)) {
+    event.respondWith(caches.match(request, { cacheName: CACHE_NAME })
+      .then(cached => cached || fetch(request)));
+  }
 });

@@ -74,9 +74,15 @@ assert.strictEqual(renameRes, true, 'Should successfully rename student');
 assert(Store.getStudentsForLevel('Level1').includes(renamedStudent), 'Renamed student should be in list');
 assert(!Store.getStudentsForLevel('Level1').includes(newStudent), 'Old student name should no longer be in list');
 
+Store.appendLogs([
+  { date: freshDate, teacher: 'Teacher A', student: renamedStudent, status: 'Present', level: 'Level1' }
+]);
 const deleteRes = Store.deleteStudent('Level1', renamedStudent);
 assert.strictEqual(deleteRes, true, 'Should successfully delete student');
 assert(!Store.getStudentsForLevel('Level1').includes(renamedStudent), 'Deleted student should be gone');
+const formerStudent = Store.getDashboardStats('Level1').students.find(s => s.studentName === renamedStudent);
+assert.strictEqual(formerStudent.presentCount, 1, 'Removing a student should preserve attendance in reports');
+assert(!Object.hasOwn(Store.getAttendanceForDate('Level1', freshDate).attendanceMap, renamedStudent), 'Removed students should no longer appear on the attendance roster');
 console.log('✓ Requirement 3 (Add, Edit name, Delete student) verified');
 
 // TEST 6: Requirement 4 - Dashboard Aggregates & Per-Student Summary
