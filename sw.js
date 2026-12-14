@@ -1,5 +1,5 @@
 const CACHE_PREFIX = `baladatta-attendance:${self.registration.scope}:`;
-const CACHE_NAME = `${CACHE_PREFIX}v49`;
+const CACHE_NAME = `${CACHE_PREFIX}v52`;
 const APP_PAGE = new URL('index.html', self.registration.scope).href;
 const APP_ASSETS = new Set([
   'manifest.json',
@@ -10,12 +10,12 @@ const APP_ASSETS = new Set([
   'assets/traditional/temple_gopuram_study.jpg',
   ...['Level0', 'Level1', 'Level2', 'Level3', 'Level4', 'Level5', 'Level6', 'Volunteers']
     .map(level => 'assets/flowers/' + level + '.jpg'),
-  'css/styles.css?v=49',
-  'js/store.js?v=49',
-  'js/sheets-api.js?v=49',
-  'js/student-mgr.js?v=49',
-  'js/dashboard.js?v=49',
-  'js/app.js?v=49'
+  'css/styles.css?v=51',
+  'js/store.js?v=51',
+  'js/sheets-api.js?v=51',
+  'js/student-mgr.js?v=51',
+  'js/dashboard.js?v=51',
+  'js/app.js?v=51'
 ].map(path => new URL(path, self.registration.scope).href));
 
 self.addEventListener('install', event => {

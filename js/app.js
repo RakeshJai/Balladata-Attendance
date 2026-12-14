@@ -101,6 +101,7 @@ const App = (() => {
   let currentAttendance = {};
   let currentVolunteerHours = {}; // for Volunteers: student -> 0-8 hours
   let currentScreen = 'home';
+  let attendanceScreen = 'home';
   let isSubmitting = false;
   let rosterLoad = 0;
   let isLoadingRoster = false;
@@ -165,6 +166,18 @@ const App = (() => {
   }
 
   function setupEventListeners() {
+    document.getElementById('analyticsTab').addEventListener('click', () => {
+      if (currentScreen === 'analytics') Dashboard.backToOverview();
+      else navigateTo('analytics');
+    });
+    document.getElementById('attendanceTab').addEventListener('click', () => {
+      if (currentScreen === 'analytics') {
+        if (attendanceScreen === 'success') navigateTo('attendance');
+        else navigateTo(attendanceScreen, { resume: true });
+      }
+      else if (currentScreen === 'success') navigateTo('home');
+    });
+
     const toggle = document.getElementById('classToggle');
     const picker = document.getElementById('classPicker');
     toggle.addEventListener('click', () => showClassPicker(picker.hidden));
@@ -261,7 +274,11 @@ const App = (() => {
    * Multi-Screen Navigator
    */
   function navigateTo(screenName, params = {}) {
-    const returningHome = screenName === 'home' && currentScreen !== 'home';
+    if (screenName === 'analytics') attendanceScreen = currentScreen;
+    const returningHome = screenName === 'home' && currentScreen !== 'home' && !params.resume;
+    const analytics = screenName === 'analytics';
+    document.getElementById('analyticsTab').setAttribute('aria-current', analytics ? 'page' : 'false');
+    document.getElementById('attendanceTab').setAttribute('aria-current', analytics ? 'false' : 'page');
     showClassPicker(false);
     currentScreen = screenName;
     document.getElementById('calendarRow').hidden = !['home', 'attendance'].includes(screenName);
@@ -306,6 +323,7 @@ const App = (() => {
 
     // Screen specific initializers
     if (screenName === 'attendance') {
+      if (params.resume) return;
       setEditingRoster(false);
       if (params.level) {
         currentLevel = params.level;
@@ -314,7 +332,7 @@ const App = (() => {
       renderNilaiTabs();
       loadCurrentAttendance();
     } else if (screenName === 'analytics') {
-      Dashboard.init();
+      Dashboard.init(attendanceScreen === 'home' ? 'ALL' : currentLevel);
     }
   }
 
@@ -794,7 +812,10 @@ const App = (() => {
   function refreshCurrentScreen() {
     renderNilaiTabs();
     if (currentScreen === 'attendance') loadCurrentAttendance();
-    if (currentScreen === 'analytics') Dashboard.render();
+    if (currentScreen === 'analytics') {
+      if (attendanceScreen === 'attendance') loadCurrentAttendance();
+      Dashboard.render();
+    }
   }
 
   function updateAuthUI(isSignedIn) {
