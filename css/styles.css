@@ -1534,7 +1534,7 @@ body:has(#screenAttendance.active) .weekly-display-btn {
   grid-template-columns: minmax(0, 1fr);
   margin: 10px 0 4px;
   overflow-y: auto;
-  max-height: max(240px, calc(100svh - 480px));
+  max-height: max(420px, calc(100dvh - 480px));
   padding-right: 6px;
   scrollbar-width: thin;
   scrollbar-color: #a9613755 transparent;
@@ -1605,14 +1605,31 @@ body:has(#screenAttendance.active) .weekly-display-btn {
 .tally-chip.present { color: #88370b; }
 .tally-chip.absent, .tally-chip.total { color: #603d25; }
 @media (max-width: 640px) {
-  .class-portrait { height: 298px; width: 83%; object-position: center 35%; top: -22px; mask-image: radial-gradient(ellipse 55% 54% at 58% 50%,black 10%,transparent 83%); }
+  body:has(#screenAttendance.active) .main-wrapper {
+    padding: 5px 7px max(10px, env(safe-area-inset-bottom));
+  }
+  body:has(#screenAttendance.active) .calendar-row { margin: 0 7px; }
+  .class-detail .roster-header-row { padding: 6px 5% 12px; min-height: 94px; }
+  .roster-heading h3 { font-size: clamp(2.45rem, 11vw, 3rem); }
+  .roster-class-count { margin-top: 2px; }
+  .roster-glass { border-radius: 26px; padding: 8px 12px; }
+  .roster-footer { margin-top: 6px; padding: 12px 2px 2px; }
+  .class-portrait { height: 210px; width: 71%; object-position: center 38%; top: -35px; mask-image: radial-gradient(ellipse 55% 54% at 58% 50%,black 10%,transparent 83%); }
 
   .roster-glass .btn-roster-pill { font-size: .77rem; padding: 0 8px; }
-  .roster-glass .student-tiles-grid { max-height: max(210px, calc(100svh - 502px)); }
+  .roster-glass .student-tiles-grid {
+    margin: 4px 0;
+    padding-right: 0;
+    max-height: max(390px, calc(100dvh - 410px - env(safe-area-inset-bottom)));
+  }
+  .roster-glass .student-tiles-grid:has(> .student-tile:nth-child(6)) {
+    min-height: clamp(0px, calc(100dvh - 410px - env(safe-area-inset-bottom)), 510px);
+  }
+  .roster-glass .tile-name { font-size: 1rem; }
   .roster-glass .roster-actions { gap: 1px; }
   .roster-glass .manage-roster { padding: 0 8px; }
   .roster-glass .student-tile { padding: 5px 1px; min-height: 54px; gap: 5px; }
-  .roster-glass .tile-name { font-size: .94rem; }
+  .roster-glass .student-tile:not(:has(.vol-hours-stepper)) .tile-pill-btn { min-height: 44px; }
   .roster-glass .tile-pill-btn { padding-inline: 2px; }
   .editing .student-tile { flex-wrap: wrap; }
   .editing .tile-content { flex-basis: 100%; }

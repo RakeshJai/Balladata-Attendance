@@ -1,5 +1,5 @@
 const CACHE_PREFIX = `baladatta-attendance:${self.registration.scope}:`;
-const CACHE_NAME = `${CACHE_PREFIX}v52`;
+const CACHE_NAME = `${CACHE_PREFIX}v53`;
 const APP_PAGE = new URL('index.html', self.registration.scope).href;
 const APP_ASSETS = new Set([
   'manifest.json',
