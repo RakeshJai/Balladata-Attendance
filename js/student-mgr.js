@@ -16,6 +16,31 @@ const StudentMgr = (() => {
     activeLevel = level;
   }
 
+  let saving = false;
+
+  async function saveEdit(oldName, newName) {
+    if (saving) return false;
+    saving = true;
+    const level = activeLevel;
+    try {
+      const before = Store.getStudentsForLevel(level);
+      if (SheetsAPI.getIsSignedIn()) {
+        await SheetsAPI.editRoster(level, before, oldName, newName);
+      }
+      const changed = oldName === null ? Store.addStudent(level, newName)
+        : newName === null ? Store.deleteStudent(level, oldName)
+        : Store.renameStudent(level, oldName, newName);
+      if (level === activeLevel) onStudentListChangedCallback?.();
+      return changed;
+    } catch (error) {
+      console.warn('Roster edit could not be confirmed', error);
+      AppUI.showToast('Could not confirm the change. Reopen the class and check the roster.', 'error');
+      return false;
+    } finally {
+      saving = false;
+    }
+  }
+
   /**
    * Add new student
    */
@@ -34,18 +59,11 @@ const StudentMgr = (() => {
       return false;
     }
 
-    const success = Store.addStudent(activeLevel, trimmed);
+    const success = await saveEdit(null, trimmed);
     if (success) {
       if (nameInput) nameInput.value = '';
       AppUI.showToast(`Added "${trimmed}" to ${activeLevel}`, 'success');
 
-      // Sync with Google Sheets if signed in
-      const updatedList = Store.getStudentsForLevel(activeLevel);
-      SheetsAPI.syncStudentListToSheet(activeLevel, updatedList);
-
-      if (onStudentListChangedCallback) {
-        onStudentListChangedCallback();
-      }
       return true;
     }
     return false;
@@ -86,15 +104,9 @@ const StudentMgr = (() => {
           return false;
         }
 
-        const renamed = Store.renameStudent(activeLevel, currentName, newName);
+        const renamed = await saveEdit(currentName, newName);
         if (renamed) {
           AppUI.showToast(`Renamed to "${newName}"`, 'success');
-          const updatedList = Store.getStudentsForLevel(activeLevel);
-          SheetsAPI.syncStudentListToSheet(activeLevel, updatedList);
-
-          if (onStudentListChangedCallback) {
-            onStudentListChangedCallback();
-          }
           return true;
         }
         return false;
@@ -130,15 +142,9 @@ const StudentMgr = (() => {
       confirmText: 'Yes, Remove',
       confirmClass: 'btn-primary',
       onConfirm: async () => {
-        const deleted = Store.deleteStudent(activeLevel, studentName);
+        const deleted = await saveEdit(studentName, null);
         if (deleted) {
           AppUI.showToast(`Removed "${studentName}"`, 'info');
-          const updatedList = Store.getStudentsForLevel(activeLevel);
-          SheetsAPI.syncStudentListToSheet(activeLevel, updatedList);
-
-          if (onStudentListChangedCallback) {
-            onStudentListChangedCallback();
-          }
           return true;
         }
         return false;

@@ -283,9 +283,9 @@ const Store = (() => {
    * Weekly Sunday-normalized. For Volunteers, hours 0-8 per week (1 hr default per Present).
    * Uses deduplication: only the latest record for a (student, date) is counted!
    */
-  function getDashboardStats(selectedLevel = 'ALL', dateFilter = null) {
-    const logs = getLogs();
-    const studentsMap = getStudentsMap();
+  function getDashboardStats(selectedLevel = 'ALL', dateFilter = null, report = null) {
+    const logs = report?.logs ?? getLogs();
+    const studentsMap = report?.studentsMap ?? getStudentsMap();
     const normalizedFilter = dateFilter ? getSundayString(formatDate(dateFilter)) : null;
 
     // Map: studentKey (level + '::' + student) -> Map(date -> { status, hours, timestamp })

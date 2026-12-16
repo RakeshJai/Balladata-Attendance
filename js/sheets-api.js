@@ -168,49 +168,70 @@ const SheetsAPI = (() => {
     }
   }
 
-  /**
-   * Fetches historical logs from 'Logs' tab.
-   * Supports both legacy 6-col (A-F) and new 7-col (A-G with hours) sheets.
-   */
-  async function fetchLogsFromSheet() {
-    if (!isSignedIn || !isGapiLoaded) {
-      return Store.getLogs();
-    }
-    try {
-      const response = await gapi.client.sheets.spreadsheets.values.get({
-        spreadsheetId: CONFIG.SPREADSHEET_ID,
-        range: `Logs!A2:G`
-      });
-      const rows = response.result.values || [];
-      if (rows.length > 0) {
-        const parsedLogs = rows.map(r => {
-          const hoursRaw = r[6];
-          let hours = hoursRaw !== undefined && hoursRaw !== '' ? parseInt(hoursRaw, 10) : null;
-          if (hours !== null && isNaN(hours)) hours = null;
-          const status = r[3] || "Absent";
-          const level = r[4] || "";
-          const isVol = level === 'Volunteers';
-          if (hours === null) {
-            hours = isVol ? (status === 'Present' ? 1 : 0) : (status === 'Present' ? 1 : 0);
-          }
-          return {
-            date: r[0] || "",
-            teacher: r[1] || "",
-            student: r[2] || "",
-            status: status,
-            hours: hours,
-            level: level,
-            timestamp: r[5] || (r[0] ? new Date(r[0]).toISOString() : new Date().toISOString())
-          };
-        }).filter(l => l.student && l.date);
-
-        Store.saveLogs(parsedLogs);
-        return parsedLogs;
+  // Read a complete report in one request. Keep the browser's offline records separate.
+  async function fetchReport() {
+    const ranges = ['Logs!A2:G', ...Store.LEVELS.map(({id}) => id + '!A2:A')];
+    const response = await gapi.client.sheets.spreadsheets.values.batchGet({
+      spreadsheetId: CONFIG.SPREADSHEET_ID, ranges,
+      valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER'
+    });
+    const result = response.result.valueRanges;
+    if (result.length !== ranges.length) throw Error('Incomplete report');
+    const studentsMap = {};
+    Store.LEVELS.forEach(({id}, i) => {
+      studentsMap[id] = (result[i + 1].values || []).flat().filter(Boolean).map(String);
+    });
+    const logs = [];
+    let skipped = 0;
+    for (const row of result[0].values || []) {
+      if (!row.some(value => value !== '' && value != null)) continue;
+      const [day, teacher, name, status, level, submitted, hours] = row;
+      // Sheets serial dates count days from 1899-12-30. Preserve the calendar day in every timezone.
+      const date = typeof day === 'number' && day > 0 && day < 2958466
+        ? new Date((Math.floor(day) - 25569) * 86400000).toISOString().slice(0, 10)
+        : Store.formatDate(String(day || ''));
+      const parsed = new Date(date + 'T00:00:00Z');
+      if (!name || !Object.hasOwn(studentsMap, level) || !['Present','Absent'].includes(status)
+          || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date) {
+        skipped++;
+        continue;
       }
-    } catch (err) {
-      console.warn("[SheetsAPI] Error fetching logs from sheet:", err);
+      const time = typeof submitted === 'number' ? (submitted - 25569) * 86400000 : Date.parse(submitted);
+      logs.push({date, teacher: String(teacher || ''), student: String(name), status, level,
+        timestamp: Number.isFinite(time) ? new Date(time).toISOString() : parsed.toISOString(),
+        hours: hours != null && hours !== '' && Number.isFinite(Number(hours))
+          ? Number(hours) : Number(status === 'Present')});
     }
-    return Store.getLogs();
+    return {studentsMap, logs, skipped};
+  }
+
+  // Keep physical row numbers, including gaps left by removals.
+  async function checkedRows(level, expected) {
+    const response = await gapi.client.sheets.spreadsheets.values.get({
+      spreadsheetId: CONFIG.SPREADSHEET_ID, range: level + '!A2:A'
+    });
+    const rows = (response.result.values || []).map(([name], i) => ({name, row: i + 2}))
+      .filter(entry => entry.name);
+    if (rows.length !== expected.length || new Set(expected).size !== expected.length ||
+        rows.some(({name}, i) => name !== expected[i])) {
+      throw Error('Roster changed. Reopen the class before editing.');
+    }
+    return rows;
+  }
+
+  async function editRoster(level, expected, oldName, newName) {
+    const rows = await checkedRows(level, expected);
+    const row = oldName === null ? (rows.at(-1)?.row || 1) + 1
+      : rows.find(entry => entry.name === oldName)?.row;
+    if (!row) throw Error('Student no longer on roster');
+    const last = level === 'Volunteers' ? 'C' : 'B';
+    const rename = oldName !== null && newName !== null;
+    const values = rename ? [newName] : [newName || '', '', ...(last === 'C' ? [''] : [])];
+    await gapi.client.sheets.spreadsheets.values.update({
+      spreadsheetId: CONFIG.SPREADSHEET_ID,
+      range: level + '!A' + row + ':' + (rename ? 'A' : last) + row,
+      valueInputOption: 'RAW', resource: {values: [values]}
+    });
   }
 
   /**
@@ -254,8 +275,14 @@ const SheetsAPI = (() => {
     // Always update local store first (immediate offline reactivity)
     Store.appendLogs(logEntries);
 
+    let logged = false;
     if (isSignedIn && isGapiLoaded) {
       try {
+        const rows = await checkedRows(levelId, Store.getStudentsForLevel(levelId));
+        const byName = new Map(logEntries.map(entry => [entry.student, entry]));
+        if (rows.length !== byName.size || rows.some(({name}) => !byName.has(name))) {
+          throw Error('Roster changed before submission');
+        }
         // 1. Append rows to Logs tab (A-G with hours)
         const sheetRows = logEntries.map(l => [
           l.date,
@@ -270,80 +297,32 @@ const SheetsAPI = (() => {
         await gapi.client.sheets.spreadsheets.values.append({
           spreadsheetId: CONFIG.SPREADSHEET_ID,
           range: `Logs!A:G`,
-          valueInputOption: "USER_ENTERED",
+          valueInputOption: "RAW",
           insertDataOption: "INSERT_ROWS",
           resource: { values: sheetRows }
         });
+        logged = true;
 
-        // 2. Update status/hours column in the level's specific sheet (Col A = Name, Col B = Status, Col C = Hours for Volunteers)
-        if (isVol) {
-          const hoursColumnValues = effectiveStudents.map(s => {
-            const hrs = volunteerHoursMap && typeof volunteerHoursMap[s] === 'number' ? volunteerHoursMap[s] : 0;
-            return [Math.max(0, Math.min(8, hrs))];
-          });
-          await gapi.client.sheets.spreadsheets.values.update({
-            spreadsheetId: CONFIG.SPREADSHEET_ID,
-            range: `${levelId}!C2:C${effectiveStudents.length + 1}`,
-            valueInputOption: "USER_ENTERED",
-            resource: { values: hoursColumnValues }
-          });
-          // Also update status column B for backward compat
-          const statusColumnValues = effectiveStudents.map(s => {
-            const hrs = volunteerHoursMap && typeof volunteerHoursMap[s] === 'number' ? volunteerHoursMap[s] : 0;
-            return [hrs > 0 ? 'Present' : 'Absent'];
-          });
-          await gapi.client.sheets.spreadsheets.values.update({
-            spreadsheetId: CONFIG.SPREADSHEET_ID,
-            range: `${levelId}!B2:B${effectiveStudents.length + 1}`,
-            valueInputOption: "USER_ENTERED",
-            resource: { values: statusColumnValues }
-          });
-        } else {
-          const statusColumnValues = effectiveStudents.map(s => [attendanceMap[s] || "Absent"]);
-          await gapi.client.sheets.spreadsheets.values.update({
-            spreadsheetId: CONFIG.SPREADSHEET_ID,
-            range: `${levelId}!B2:B${effectiveStudents.length + 1}`,
-            valueInputOption: "USER_ENTERED",
-            resource: { values: statusColumnValues }
-          });
-        }
+        await gapi.client.sheets.spreadsheets.values.batchUpdate({
+          spreadsheetId: CONFIG.SPREADSHEET_ID,
+          resource: {
+            valueInputOption: 'RAW',
+            data: rows.map(({name, row}) => {
+              const entry = byName.get(name);
+              return {range: levelId + '!B' + row + (isVol ? ':C' + row : ''),
+                values: [isVol ? [entry.status, entry.hours] : [entry.status]]};
+            })
+          }
+        });
 
         return { success: true, syncedWithSheet: true };
       } catch (err) {
         console.error("[SheetsAPI] Google Sheets submit error:", err);
-        return { success: true, syncedWithSheet: false, error: err };
+        return { success: true, syncedWithSheet: false, logged, error: err };
       }
     }
 
     return { success: true, syncedWithSheet: false, offlineOnly: true };
-  }
-
-  /**
-   * Sync full student list for a level to Google Sheet tab (on add/edit/delete)
-   */
-  async function syncStudentListToSheet(levelId, studentList) {
-    if (!isSignedIn || !isGapiLoaded) return false;
-    try {
-      // Clear column A first
-      await gapi.client.sheets.spreadsheets.values.clear({
-        spreadsheetId: CONFIG.SPREADSHEET_ID,
-        range: `${levelId}!A2:A100`
-      });
-
-      if (studentList.length > 0) {
-        const rows = studentList.map(s => [s]);
-        await gapi.client.sheets.spreadsheets.values.update({
-          spreadsheetId: CONFIG.SPREADSHEET_ID,
-          range: `${levelId}!A2:A${studentList.length + 1}`,
-          valueInputOption: "USER_ENTERED",
-          resource: { values: rows }
-        });
-      }
-      return true;
-    } catch (err) {
-      console.warn(`[SheetsAPI] Error syncing student list to sheet for ${levelId}:`, err);
-      return false;
-    }
   }
 
   return {
@@ -353,9 +332,9 @@ const SheetsAPI = (() => {
     getIsSignedIn,
     isSignedIn: getIsSignedIn, // alias for App.init compatibility (fixes crash)
     fetchStudentsFromSheet,
-    fetchLogsFromSheet,
+    fetchReport,
     submitAttendance,
-    syncStudentListToSheet
+    editRoster
   };
 })();
 

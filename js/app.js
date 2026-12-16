@@ -167,7 +167,7 @@ const App = (() => {
 
   function setupEventListeners() {
     document.getElementById('analyticsTab').addEventListener('click', () => {
-      if (currentScreen === 'analytics') Dashboard.backToOverview();
+      if (currentScreen === 'analytics') Dashboard.init(attendanceScreen === 'home' ? 'ALL' : currentLevel);
       else navigateTo('analytics');
     });
     document.getElementById('attendanceTab').addEventListener('click', () => {
@@ -778,13 +778,15 @@ const App = (() => {
           successSyncMessage.textContent = 'Saved & Synced to Google Sheets';
         } else if (result.offlineOnly) {
           successSyncMessage.textContent = 'Saved locally (Offline Mode)';
+        } else if (result.logged) {
+          successSyncMessage.textContent = 'Saved to Logs. Check the class tab because its update could not be confirmed.';
         } else {
-          successSyncMessage.textContent = `Saved locally (Sheets: Offline)`;
+          successSyncMessage.textContent = 'Saved locally. Check Google Sheets before submitting again.';
         }
       }
 
       renderNilaiTabs();
-      AppUI.showToast(`Attendance saved!`, 'success');
+      if (result.syncedWithSheet || result.offlineOnly) AppUI.showToast('Attendance saved!', 'success');
 
       // Seamlessly transition to Screen 3 (Confirmation Screen)
       navigateTo('success');
@@ -805,7 +807,7 @@ const App = (() => {
     if (currentScreen === 'attendance') {
       loadCurrentAttendance({ fetchRoster: false });
     } else if (currentScreen === 'analytics') {
-      Dashboard.render();
+      Dashboard.refresh();
     }
   }
 
@@ -814,7 +816,7 @@ const App = (() => {
     if (currentScreen === 'attendance') loadCurrentAttendance();
     if (currentScreen === 'analytics') {
       if (attendanceScreen === 'attendance') loadCurrentAttendance();
-      Dashboard.render();
+      Dashboard.refresh();
     }
   }
 

@@ -7,9 +7,35 @@ const Dashboard = (() => {
   let activeStudent = null;
   const escape = value => AppUI.escapeHtml(value);
 
+  let report = null;
+  let source = 'Saved in this browser';
+  let request = 0;
+  const statsFor = level => Store.getDashboardStats(level, null, report);
+
+  async function refresh() {
+    const id = ++request;
+    report = null;
+    source = 'Saved in this browser';
+    if (SheetsAPI.getIsSignedIn()) {
+      document.getElementById('dashboardContent').textContent = 'Loading Google Sheets…';
+      try {
+        const data = await SheetsAPI.fetchReport();
+        if (id !== request) return;
+        report = data;
+        source = 'Google Sheets' + (data.skipped ? ' · Skipped invalid rows (' + data.skipped + ')' : '');
+      } catch (error) {
+        if (id !== request) return;
+        source = 'Sheets unavailable · Browser records only';
+      }
+    }
+    render();
+  }
+
   function init(level = 'ALL') {
     activeStudent = null;
-    setFilterLevel(level);
+    selectedLevel = level;
+    searchQuery = minHours = maxHours = "";
+    return refresh();
   }
 
   function setFilterLevel(level) {
@@ -36,7 +62,7 @@ const Dashboard = (() => {
     searchQuery = document.getElementById('recordSearch').value;
     minHours = document.getElementById('volHoursMin')?.value || '';
     maxHours = document.getElementById('volHoursMax')?.value || '';
-    document.getElementById('dashLedgerContainer').innerHTML = records(Store.getDashboardStats(selectedLevel).students);
+    document.getElementById('dashLedgerContainer').innerHTML = records(statsFor(selectedLevel).students);
   }
 
   function openPersonalDashboard(levelId, studentName) {
@@ -119,7 +145,7 @@ const Dashboard = (() => {
     if (!weeks.length) {
       return `<div class="report-hero report-empty">
         <h3>No records yet</h3>
-        <p>${activeStudent ? 'There are no saved weeks for this person in this browser.' : 'Save attendance to see weekly totals and trends here.'}</p>
+        <p>${activeStudent ? 'No attendance recorded for this person.' : 'Save attendance to see weekly totals and trends here.'}</p>
       </div>`;
     }
     const total = weeks.reduce((sum, w) => sum + w.total, 0);
@@ -160,7 +186,7 @@ const Dashboard = (() => {
 
   function render() {
     const container = document.getElementById('dashboardContent');
-    const { students } = Store.getDashboardStats(selectedLevel);
+    const { students } = statsFor(selectedLevel);
     const art = activeStudent?.levelId || selectedLevel;
     const image = art === 'ALL' ? 'traditional/temple_gopuram_study' : 'flowers/' + art;
     const artwork = new URL(`assets/${image}.jpg`, document.baseURI);
@@ -180,7 +206,7 @@ const Dashboard = (() => {
           ${['ALL', ...Store.LEVELS.map(l => l.id)].map(id => `<option value="${id}" ${id === selectedLevel ? 'selected' : ''}>${label(id)}</option>`).join('')}
         </select>
       </div>
-      <p class="report-source">${students.length} ${volunteers ? 'volunteers' : selectedLevel === 'ALL' ? 'people' : 'students'} · Saved in this browser</p>
+      <p class="report-source">${students.length} ${volunteers ? 'volunteers' : selectedLevel === 'ALL' ? 'people' : 'students'} · ${source}</p>
       ${overview(students)}
       ${classComparison(students)}
       <div class="report-records">
@@ -225,10 +251,10 @@ const Dashboard = (() => {
       const date = new Date(key + '-01T00:00:00').toLocaleDateString('en-US', {month:'long',year:'numeric'});
       return `<div class="report-entry">${date}<strong>${month.present}/${month.total} weeks${student.isVolunteer ? ' · ' + month.hours + ' hrs' : ''}</strong></div>`;
     }).join('');
-    const group = Store.getDashboardStats(student.levelId);
+    const group = statsFor(student.levelId);
     return `<button class="report-back" onclick="Dashboard.backToOverview()">← Overview</button>
       <div class="report-heading"><h2>${escape(student.studentName)}</h2></div>
-      <p class="report-source">${label(student.levelId)}${student.isVolunteer ? ' · ' + student.volunteerHours + ' hours' : ''}</p>
+      <p class="report-source">${source} · ${label(student.levelId)}${student.isVolunteer ? ' · ' + student.volunteerHours + ' hours' : ''}</p>
       ${overview([student])}
       ${history ? `<div class="report-records"><h3>Weekly history</h3>${history}
         <details><summary>Monthly breakdown and comparison</summary>
@@ -238,7 +264,7 @@ const Dashboard = (() => {
   }
 
   function exportToCsv() {
-    const stats = Store.getDashboardStats(selectedLevel);
+    const stats = statsFor(selectedLevel);
     if (!stats.students || stats.students.length === 0) {
       AppUI.showToast('No student data to export.', 'info');
       return;
@@ -282,6 +308,6 @@ const Dashboard = (() => {
     AppUI.showToast('CSV export started' + ((minHours !== '' || maxHours !== '') ? ' (filtered by hours)' : ''), 'success');
   }
 
-  return { init, render, setFilterLevel, updateRecords, showWeek, openPersonalDashboard, backToOverview, exportToCsv };
+  return { init, refresh, render, setFilterLevel, updateRecords, showWeek, openPersonalDashboard, backToOverview, exportToCsv };
 })();
 window.Dashboard = Dashboard;
